@@ -135,7 +135,7 @@ export async function runList(args: string[], config?: SkillsConfig): Promise<vo
     (skill) => dirname(skill.canonicalPath) === canonicalDir
   );
 
-  const printSkills = (skills: InstalledSkill[], indent: boolean) => {
+  const printSkills = (skills: InstalledSkill[], indent: boolean, showSource = true) => {
     const prefix = indent ? '  ' : '';
 
     const rows = skills.map((skill) => {
@@ -150,6 +150,7 @@ export async function runList(args: string[], config?: SkillsConfig): Promise<vo
       const sourceLabel = lockEntry?.source
         ? sanitizeMetadata(lockEntry.source) + renamedLabel(lockEntry)
         : `${YELLOW}untracked${RESET}`;
+      const nameSuffix = showSource ? '' : renamedLabel(lockEntry);
       const modifiedBadge = statusOf(skill) === 'modified' ? `  ${YELLOW}modified${RESET}` : '';
       const pathSuffix =
         dirname(skill.canonicalPath) === canonicalDir
@@ -158,13 +159,15 @@ export async function runList(args: string[], config?: SkillsConfig): Promise<vo
       const agentsPart = `${DIM}Agents:${RESET} ${agentInfo}`;
       const sourcePart = `${DIM}Source:${RESET} ${sourceLabel}`;
       const singleMetaLine = `${prefix}  ${agentsPart}  ${DIM}·${RESET}  ${sourcePart}`;
-      const wrapped = stripTerminalEscapes(singleMetaLine).length > 88;
-      const metaBlock = wrapped
-        ? `${prefix}  ${agentsPart}\n${prefix}  ${sourcePart}`
-        : singleMetaLine;
+      const wrapped = showSource && stripTerminalEscapes(singleMetaLine).length > 88;
+      const metaBlock = !showSource
+        ? `${prefix}  ${agentsPart}`
+        : wrapped
+          ? `${prefix}  ${agentsPart}\n${prefix}  ${sourcePart}`
+          : singleMetaLine;
       return {
         wrapped,
-        text: `${prefix}${CYAN}${sanitizeMetadata(skill.name)}${RESET}${modifiedBadge}${pathSuffix}\n${metaBlock}`,
+        text: `${prefix}${CYAN}${sanitizeMetadata(skill.name)}${RESET}${nameSuffix}${modifiedBadge}${pathSuffix}\n${metaBlock}`,
       };
     });
     const anyWrapped = rows.some((row) => row.wrapped);
@@ -178,27 +181,37 @@ export async function runList(args: string[], config?: SkillsConfig): Promise<vo
   const dirHeader = hasCanonical ? `  ${DIM}${formatDisplayPath(canonicalDir, cwd)}${RESET}` : '';
   console.log(`${BOLD}${scopeLabel} Skills${RESET}${dirHeader}\n`);
 
-  const groupedSkills: Record<string, InstalledSkill[]> = Object.create(null);
-  const ungroupedSkills: InstalledSkill[] = [];
+  const pluginGroups = new Map<string, InstalledSkill[]>();
+  const sourceGroups = new Map<string, InstalledSkill[]>();
   for (const skill of installedSkills) {
-    const pluginName = getLockEntry(skill.name)?.pluginName;
-    if (pluginName) {
-      (groupedSkills[pluginName] ??= []).push(skill);
-    } else {
-      ungroupedSkills.push(skill);
-    }
+    const { pluginName, source } = getLockEntry(skill.name) ?? {};
+    const groups = pluginName ? pluginGroups : sourceGroups;
+    const key = pluginName || source || '';
+    const group = groups.get(key);
+    if (group) group.push(skill);
+    else groups.set(key, [skill]);
   }
+  // Untracked skills, and skills that are the only one from their source, share one group.
+  for (const [source, skills] of sourceGroups) {
+    if (!source || skills.length === 1) sourceGroups.delete(source);
+  }
+  const grouped = new Set([...pluginGroups.values(), ...sourceGroups.values()].flat());
+  const generalSkills = installedSkills.filter((skill) => !grouped.has(skill));
 
-  const sortedGroups = Object.keys(groupedSkills).sort();
-  for (const group of sortedGroups) {
-    console.log(`${BOLD}${kebabToTitle(group)}${RESET}`);
-    printSkills(groupedSkills[group]!, true);
+  const sortedEntries = (groups: Map<string, InstalledSkill[]>) =>
+    [...groups].sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [plugin, skills] of sortedEntries(pluginGroups)) {
+    console.log(`${BOLD}${kebabToTitle(plugin)}${RESET}`);
+    printSkills(skills, true);
   }
-  if (sortedGroups.length === 0) {
-    printSkills(installedSkills, false);
-  } else if (ungroupedSkills.length > 0) {
-    console.log(`${BOLD}General${RESET}`);
-    printSkills(ungroupedSkills, true);
+  for (const [source, skills] of sortedEntries(sourceGroups)) {
+    console.log(`${BOLD}${sanitizeMetadata(source)}${RESET} ${DIM}(${skills.length})${RESET}`);
+    printSkills(skills, true, false);
+  }
+  if (generalSkills.length > 0) {
+    const hasGroups = pluginGroups.size + sourceGroups.size > 0;
+    if (hasGroups) console.log(`${BOLD}General${RESET}`);
+    printSkills(generalSkills, hasGroups);
   }
 
   if (missingSkills.length > 0) {

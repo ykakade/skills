@@ -132,6 +132,52 @@ description: ${description}
       expect(result.stdout).toContain('beta');
     });
 
+    it('groups skills by source and leaves single and untracked skills in General', () => {
+      for (const name of ['a1', 'b1', 'a2', 'only', 'handmade', 'b2', 'plug1', 'plug2']) {
+        createTestSkill(testDir, name, 'Demo');
+      }
+      const entry = { sourceType: 'github', computedHash: 'h' };
+      writeFileSync(
+        join(testDir, 'skills-lock.json'),
+        JSON.stringify({
+          version: 2,
+          skills: {
+            a1: { ...entry, source: 'constructor' },
+            a2: { ...entry, source: 'constructor', skillName: 'old-a2' },
+            b1: { ...entry, source: 'acme/tools' },
+            b2: { ...entry, source: 'acme/tools' },
+            only: { ...entry, source: 'solo/repo' },
+            plug1: { ...entry, source: 'plugin/repo', pluginName: 'my-plugin' },
+            plug2: { ...entry, source: 'plugin/repo', pluginName: 'my-plugin' },
+          },
+        })
+      );
+
+      const { stdout } = runCli(['list'], testDir, { HOME: join(testDir, 'home') });
+      const lines = stdout
+        .split('\n')
+        .filter((line) => line && !line.includes('Agents:') && !line.startsWith('Project Skills'))
+        .map((line) => line.replace(/ +modified$/, ''));
+      expect(lines).toEqual([
+        'My Plugin',
+        '  plug1',
+        '  plug2',
+        'acme/tools (2)',
+        '  b1',
+        '  b2',
+        'constructor (2)',
+        '  a1',
+        '  a2 (renamed from old-a2)',
+        'General',
+        '  handmade',
+        '  only',
+      ]);
+
+      expect(stdout).toContain('Source: solo/repo');
+      expect(stdout).toContain('Source: untracked');
+      expect(stdout).not.toContain('Source: acme/tools');
+    });
+
     it('lists every detected agent sharing a skill directory', () => {
       const testHome = join(testDir, 'home');
       mkdirSync(join(testHome, '.trae'), { recursive: true });

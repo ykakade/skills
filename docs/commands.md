@@ -178,6 +178,8 @@ npx skills ls -g
 npx skills ls -a claude-code -a cursor
 ```
 
+When two or more installed skills come from the same source, `skills list` shows them under one heading with the source and the skill count. Skills from a plugin stay under the plugin name. When there are groups, the other skills are listed under `General`.
+
 `skills list` checks project skills against `skills-lock.json`: hash mismatches show `modified`, skills absent from the lock show `untracked`, and locked skills absent on disk appear under `Missing`. With `--json`, each entry carries `status`: `tracked`, `modified`, `untracked`, or `missing`.
 
 In `skills list --json`, `agentIds` lists IDs accepted by `-a` in the same order as the display names in `agents`, for example `{"agents":["Claude Code"],"agentIds":["claude-code"]}`.
